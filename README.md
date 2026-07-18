@@ -28,23 +28,42 @@ A RAG (Retrieval-Augmented Generation) based research tool that lets you paste U
 3. **Embed** — Each chunk is converted into a vector using `GoogleGenerativeAIEmbeddings` (`gemini-embedding-001`).
 4. **Store** — Vectors are stored in a local `ChromaDB` collection (`real_estate`) persisted to `resources/vectorstore/`.
 
-### Retrieval Pipeline
-1. **Retrieve** — On a user query, ChromaDB performs a **similarity search** to find the most relevant chunks from the stored vectors.
-2. **Format** — Retrieved chunks are concatenated into a single context string (stuff method).
-3. **Generate** — The context + question are passed to `ChatGroq` (Llama 3.3 70B) via a `ChatPromptTemplate`.
-4. **Parse** — `StrOutputParser` extracts the final answer string.
+### Retrieval + Generation Pipeline
+1. **Retrieve** — On a user query, the retriever performs a **similarity search** against ChromaDB to fetch the most relevant chunks. Retrieval is done once, outside the LCEL chain.
+2. **Reuse retrieved documents** — The same retrieved chunks are reused for two purposes:
+   - **Format context → LLM → Answer**: Chunks are concatenated into a single context string (stuff method), then passed with the question to `ChatGroq` (Llama 3.3 70B) via a `ChatPromptTemplate`, and `StrOutputParser` extracts the final answer string.
+   - **Extract source URLs**: The metadata of the retrieved documents is used to surface the original article URLs alongside the answer.
+
+Retrieval is performed once outside the LCEL chain to avoid duplicate vector searches and to reuse the retrieved documents both for answer generation and for displaying source URLs.
 
 ### LangChain LCEL Chain
 ```python
+# Retrieve relevant documents
+docs = retriever.invoke(query)
+
+# Convert retrieved documents into context
+context = format_docs(docs)
+
+# LCEL generation chain
 chain = (
-    {
-        "context": retriever | format_docs,
-        "question": RunnablePassthrough()
-    }
-    | PROMPT | llm | StrOutputParser()
+    PROMPT
+    | llm
+    | StrOutputParser()
 )
+
+# Generate answer
+answer = chain.invoke({
+    "context": context,
+    "question": query
+})
+
+# Extract unique source URLs
+sources = list(set(
+    doc.metadata.get("source", "Unknown")
+    for doc in docs
+))
 ```
-The chain is composed declaratively using the `|` pipe operator — retriever feeds into the prompt, which feeds into the LLM, which feeds into the output parser.
+The generation chain is composed declaratively using the `|` pipe operator — the prompt feeds into the LLM, which feeds into the output parser. Retrieval happens once beforehand, and the resulting documents are reused both for building the context and for extracting source URLs.
 
 ---
 
@@ -141,4 +160,3 @@ This project uses `requests` + `BeautifulSoup` instead of LangChain's `Unstructu
 └── resources/
     └── vectorstore/     # ChromaDB persisted storage
 ```
-

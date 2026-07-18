@@ -6,7 +6,6 @@ import requests
 from bs4 import BeautifulSoup
 from langchain_core.documents import Document
 
-from langchain_core.runnables import RunnablePassthrough
 from langchain_core.output_parsers import StrOutputParser
 
 # UnstructuredURLLoader is the standard LangChain loader for URLs.
@@ -58,7 +57,11 @@ def load_urls(urls):
             text = soup.get_text(separator="\n", strip=True)
             docs.append(Document(page_content=text, metadata={"source": url}))
         except Exception as e:
-            docs.append(Document(page_content=f"Failed to load {url}: {e}", metadata={"source": url}))
+            docs.append(
+                Document(
+                    page_content=f"Failed to load {url}: {e}", metadata={"source": url}
+                )
+            )
     return docs
 
 
@@ -71,11 +74,7 @@ def initialize_components():
 
     # Initialize LLM only once
     if llm is None:
-        llm = ChatGroq(
-            model="llama-3.3-70b-versatile",
-            temperature=0.9,
-            max_tokens=500
-        )
+        llm = ChatGroq(model="llama-3.3-70b-versatile", temperature=0.9, max_tokens=500)
 
     # Initialize vector DB only once
     if vector_store is None:
@@ -87,7 +86,7 @@ def initialize_components():
         vector_store = Chroma(
             collection_name=COLLECTION_NAME,
             embedding_function=embedding_function,
-            persist_directory=str(VECTORSTORE_DIR)
+            persist_directory=str(VECTORSTORE_DIR),
         )
 
 
@@ -112,9 +111,8 @@ def process_urls(urls):
 
     yield "Splitting text into chunks...✅"
 
-    text_splitter = RecursiveCharacterTextSplitter(    # can be changed with token splitter, semantic chunker, markdown splitter, recursive json splitter
-        separators=["\n\n", "\n", ".", " "],
-        chunk_size=CHUNK_SIZE
+    text_splitter = RecursiveCharacterTextSplitter(  # can be changed with token splitter, semantic chunker, markdown splitter, recursive json splitter
+        separators=["\n\n", "\n", ".", " "], chunk_size=CHUNK_SIZE
     )
 
     docs = text_splitter.split_documents(data)
@@ -133,7 +131,9 @@ def format_docs(docs):
     Convert retrieved Document objects into one large context string.
     """
     # stuffs all chunks together.
-    return "\n\n".join(doc.page_content for doc in docs)  # can also be replaced by reranking, map reduce, refine, compression, contextual filtering
+    return "\n\n".join(
+        doc.page_content for doc in docs
+    )  # can also be replaced by reranking, map reduce, refine, compression, contextual filtering
 
 
 def generate_answer(query):
@@ -146,30 +146,26 @@ def generate_answer(query):
 
     # Create retriever object
     retriever = vector_store.as_retriever(
-        search_type="similarity"             # "mmr"(Marginal Maximum Relevance); "similarity_score_threshold"
+        search_type="similarity"  # "mmr"(Marginal Maximum Relevance); "similarity_score_threshold"
     )
-                                            # similarity -> most relevant chunks
-                                            # mmr -> relevance + diversity
-                                            # similarity_score_threshold -> retrieve only above score threshold
+    # similarity -> most relevant chunks
+    # mmr -> relevance + diversity
+    # similarity_score_threshold -> retrieve only above score threshold
 
-    # LCEL Retrieval Pipeline (LangChain Expression Language)
-    chain = (
-        {
-            "context": retriever | format_docs,
-            "question": RunnablePassthrough()
-        }
-        | PROMPT | llm | StrOutputParser()
-    )
+    # Retrieve relevant documents only once
+    docs = retriever.invoke(query)
 
-    answer = chain.invoke(query)
+    # Convert retrieved documents into a single context string
+    context = format_docs(docs)
 
-    # Retrieve source docs separately
-    source_docs = retriever.invoke(query)
+    # LCEL Generation Pipeline (LangChain Expression Language)
+    chain = PROMPT | llm | StrOutputParser()
 
-    sources = list(set(
-        doc.metadata.get("source", "Unknown")
-        for doc in source_docs
-    ))
+    # Generate answer
+    answer = chain.invoke({"context": context, "question": query})
+
+    # Extract unique source URLs from the same retrieved documents
+    sources = list(set(doc.metadata.get("source", "Unknown") for doc in docs))
 
     return answer, sources
 
@@ -178,7 +174,7 @@ if __name__ == "__main__":
 
     urls = [
         "https://www.cnbc.com/2024/12/21/how-the-federal-reserves-rate-policy-affects-mortgages.html",
-        "https://www.cnbc.com/2024/12/20/why-mortgage-rates-jumped-despite-fed-interest-rate-cut.html"
+        "https://www.cnbc.com/2024/12/20/why-mortgage-rates-jumped-despite-fed-interest-rate-cut.html",
     ]
 
     for status in process_urls(urls):
