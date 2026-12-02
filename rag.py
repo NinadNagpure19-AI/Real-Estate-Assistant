@@ -74,7 +74,7 @@ def initialize_components():
 
     # Initialize LLM only once
     if llm is None:
-        llm = ChatGroq(model="llama-3.3-70b-versatile", temperature=0.9, max_tokens=500)
+        llm = ChatGroq(model="openai/gpt-oss-120b", temperature=0.9, max_tokens=500)
 
     # Initialize vector DB only once
     if vector_store is None:
